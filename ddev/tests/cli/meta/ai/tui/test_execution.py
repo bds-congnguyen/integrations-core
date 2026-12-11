@@ -2142,34 +2142,12 @@ async def test_default_builder_constructs_real_phase_orchestrator(tmp_path: Path
     assert call_kwargs["resolved_flow"] is flow
     assert call_kwargs["phase_registry"] is togo_app.phase_registry
     assert call_kwargs["provider_registry"] is togo_app.provider_registry
-    assert call_kwargs["resume"] is False
+    assert call_kwargs["resume"] is None
 
     from ddev.ai.tools.fs.file_access_policy import FileAccessPolicy
 
     assert isinstance(call_kwargs["file_access_policy"], FileAccessPolicy)
     assert call_kwargs["file_access_policy"].write_root == tmp_path
-
-
-async def test_default_builder_resume_flag_forwarded(tmp_path: Path) -> None:
-    """Default builder forwards resume=True to PhaseOrchestrator."""
-    from unittest.mock import patch
-
-    from ddev.cli.meta.ai.tui.screens.execution import ExecutionScreen
-
-    flow = _make_flow()
-    fake_ddev_app, mock_orch_instance = _setup_default_builder_mocks(tmp_path)
-
-    with patch("ddev.ai.runtime.orchestrator.PhaseOrchestrator") as MockOrch:
-        MockOrch.return_value = mock_orch_instance
-        togo_app = _app_with_repo(flow, fake_ddev_app)
-        async with togo_app.run_test() as pilot:
-            await pilot.pause()
-            screen = ExecutionScreen(flow, resume=True, runtime_variables={"integration": "My Integration"})
-            await togo_app.push_screen(screen)
-            await pilot.pause(0.3)
-
-    call_kwargs = MockOrch.call_args.kwargs
-    assert call_kwargs["resume"] is True
 
 
 async def test_default_builder_forwards_runtime_variables(tmp_path: Path) -> None:
@@ -2196,6 +2174,7 @@ async def test_default_builder_forwards_runtime_variables(tmp_path: Path) -> Non
 
 async def test_fresh_real_run_clears_only_computed_flow_directory(tmp_path: Path):
     """A fresh run removes stale state for its flow without touching sibling runs."""
+    from ddev.ai.runtime.model_selection import MODEL_SELECTION_NAME
     from ddev.cli.meta.ai.tui.runs import ai_runs_dir, flow_slug
     from ddev.cli.meta.ai.tui.screens.execution import ExecutionScreen
 
@@ -2219,12 +2198,15 @@ async def test_fresh_real_run_clears_only_computed_flow_directory(tmp_path: Path
         await pilot.pause()
 
     assert run_dir.is_dir()
-    assert list(run_dir.iterdir()) == []
+    assert list(run_dir.iterdir()) == [run_dir / MODEL_SELECTION_NAME]
     assert (sibling / "keep.txt").read_text() == "keep"
 
 
-async def test_resume_real_run_preserves_existing_flow_directory(tmp_path: Path):
-    """Resume never clears checkpoint, memory, or agent-log state."""
+async def test_legacy_resume_shows_warning_and_keeps_run_files(tmp_path: Path):
+    from textual.widgets import Static
+
+    from ddev.ai.config.engine import ResumeConfiguration
+    from ddev.ai.runtime.model_selection import MODEL_SELECTION_NAME
     from ddev.cli.meta.ai.tui.runs import ai_runs_dir, flow_slug
     from ddev.cli.meta.ai.tui.screens.execution import ExecutionScreen
 
@@ -2232,17 +2214,26 @@ async def test_resume_real_run_preserves_existing_flow_directory(tmp_path: Path)
     flow.agents.clear()
     run_dir = ai_runs_dir(tmp_path) / flow_slug(flow)
     run_dir.mkdir(parents=True)
-    stale = run_dir / "agent.log"
-    stale.write_text("keep")
+    artifact = run_dir / "agent.log"
+    artifact.write_text("keep")
     fake_ddev_app, _ = _setup_default_builder_mocks(tmp_path)
-
     app = _app_with_repo(flow, fake_ddev_app)
     async with app.run_test() as pilot:
         await pilot.pause()
-        await app.push_screen(ExecutionScreen(flow, resume=True, runtime_variables={"integration": "test"}))
+        screen = ExecutionScreen(
+            flow,
+            resume=True,
+            runtime_variables={"integration": "test"},
+            resume_config=ResumeConfiguration(flow, app.provider_registry, None),
+        )
+        await app.push_screen(screen)
         await pilot.pause()
+        assert "original models for this run are unknown" in str(
+            screen.query_one("#model-selection-warnings", Static).render()
+        )
 
-    assert stale.read_text() == "keep"
+    assert (run_dir / MODEL_SELECTION_NAME).is_file()
+    assert artifact.read_text() == "keep"
 
 
 async def test_fresh_real_run_refuses_run_root_symlink_outside_repo(tmp_path: Path) -> None:

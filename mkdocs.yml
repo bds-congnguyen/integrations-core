@@ -73,6 +73,9 @@ nav:
     - Style: guidelines/style.md
     - Dashboards: guidelines/dashboards.md
     - Conventions: guidelines/conventions.md
+  - Db2 execution plans:
+    - Specification: https://github.com/DataDog/integrations-core/blob/master/ibm_db2/docs/execution-plans/SPEC.md
+    - Design: https://github.com/DataDog/integrations-core/blob/master/ibm_db2/docs/execution-plans/DESIGN.md
   - Meta:
     - CI:
       - meta/ci/testing.md
